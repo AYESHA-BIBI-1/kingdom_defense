@@ -9,12 +9,15 @@ import 'components/enemy_type.dart';
 import 'components/explosion.dart';
 import 'components/game_map.dart';
 import 'components/hud.dart';
+import 'components/fx.dart';
 import 'components/maps.dart';
+import 'components/menus.dart';
 import 'components/projectile.dart';
 import 'components/soldier.dart';
 import 'components/tower.dart';
 import 'components/tower_type.dart';
 import 'components/waves.dart';
+import 'sfx.dart';
 import 'sprites.dart';
 
 class _Spawn {
@@ -23,11 +26,36 @@ class _Spawn {
   final double delay;
 }
 
+class Level {
+  const Level(this.name, this.health, this.speed, this.gold, this.lives, this.bonus);
+  final String name;
+  final double health, speed, bonus;
+  final int gold, lives;
+}
+
 class KingdomGame extends FlameGame with TapCallbacks {
   late final GameMap gameMap;
 
   static const int startingGold = 150;
   static const int startingLives = 20;
+
+  final List<Level> levels = const [
+    Level('Easy', 0.7, 0.85, 220, 30, 0.75),
+    Level('Medium', 1.0, 1.0, 160, 20, 1.0),
+    Level('Hard', 1.5, 1.15, 140, 15, 1.5),
+    Level('Extreme', 2.2, 1.3, 130, 8, 2.5),
+  ];
+  int level = 1;
+  double meteorWait = 0;
+  Level get mode => levels[level];
+  Rect levelRect(int i) {
+    final w = min(130.0, (size.x - 50) / 4);
+    return Rect.fromLTWH(size.x / 2 - 2 * w - 12 + i * (w + 8), 12, w, 42);
+  }
+
+  Rect pauseMenuRect(int i) => Rect.fromCenter(
+      center: Offset(size.x / 2, size.y / 2 - 70 + i * 70), width: 240, height: 56);
+  Rect get meteorRect => Rect.fromLTWH(size.x - 104, 60, 90, 40);
 
   MapInfo currentMap = allMaps[0];
 
@@ -68,24 +96,28 @@ class KingdomGame extends FlameGame with TapCallbacks {
 
   final List<_Spawn> _queue = [];
   // Extra monsters. The bear can be drawn in code, the rest need a picture.
-  final List<EnemyType> _extras = [EnemyType.bear];
+  final List<EnemyType> _extras = [];
   double _spawnTimer = 0;
   bool _waveRunning = false;
   double _breakTimer = 3;
 
   bool get isGameOver => lives <= 0;
-  int get finalScore =>
-      kills * 10 +
-      waveNumber * 100 +
-      (lives < 0 ? 0 : lives) * 25 +
-      (victory ? 500 : 0);
-  int get stars => victory ? (lives >= 15 ? 3 : (lives >= 8 ? 2 : 1)) : 0;
+  int get finalScore => ((kills * 10 +
+              waveNumber * 100 +
+              (lives < 0 ? 0 : lives) * 25 +
+              (victory ? 500 : 0)) *
+          mode.bonus)
+      .round();
+  int get stars => victory
+      ? (lives >= mode.lives * 0.75 ? 3 : (lives >= mode.lives * 0.4 ? 2 : 1))
+      : 0;
 
   @override
   Color backgroundColor() => currentMap.grass;
 
   void loseLife(int amount) {
     lives -= amount;
+    playSfx(lives <= 0 ? 'defeat' : 'life', volume: 0.9);
     shakeTimer = 0.25;
     damageFlash = 0.4;
   }
@@ -109,12 +141,14 @@ class KingdomGame extends FlameGame with TapCallbacks {
     add(gameMap);
     add(Castle(gameMap));
     add(Hud());
+    add(Menus());
     try {
       fireSheet = await images.load('fx/fire.png');
     } catch (_) {
       // no picture: flames are drawn in code
     }
     for (final type in [
+      EnemyType.bear,
       EnemyType.spider,
       EnemyType.snake,
       EnemyType.skull,
@@ -197,12 +231,14 @@ class KingdomGame extends FlameGame with TapCallbacks {
           c is Projectile ||
           c is Explosion ||
           c is Burst ||
+          c is Fx ||
           c is FloatingText) {
         c.removeFromParent();
       }
     }
-    gold = startingGold;
-    lives = startingLives;
+    gold = mode.gold;
+    lives = mode.lives;
+    meteorWait = 0;
     waveNumber = 0;
     victory = false;
     userPaused = false;
@@ -247,6 +283,7 @@ class KingdomGame extends FlameGame with TapCallbacks {
       return;
     }
     super.update(dt);
+    if (meteorWait > 0) meteorWait -= dt;
 
     if (bannerTimer > 0) bannerTimer -= dt;
 
@@ -270,6 +307,7 @@ class KingdomGame extends FlameGame with TapCallbacks {
       _waveRunning = false;
       if (waveNumber >= waves.length) {
         victory = true;
+        playSfx('victory', volume: 0.8);
       } else {
         gold += 20;
         _breakTimer = 5;
@@ -291,6 +329,12 @@ class KingdomGame extends FlameGame with TapCallbacks {
     final point = Offset(p.x, p.y);
 
     if (!started) {
+      for (var i = 0; i < levels.length; i++) {
+        if (levelRect(i).contains(point)) {
+          level = i;
+          return;
+        }
+      }
       if (leaderboardButtonRect.contains(point)) {
         onLeaderboard?.call();
         return;
@@ -317,11 +361,32 @@ class KingdomGame extends FlameGame with TapCallbacks {
       return;
     }
 
-    if (pauseRect.contains(point)) {
-      userPaused = !userPaused;
+    if (userPaused) {
+      if (pauseMenuRect(0).contains(point) || pauseRect.contains(point)) {
+        userPaused = false;
+      } else if (pauseMenuRect(1).contains(point)) {
+        resetGame();
+      } else if (pauseMenuRect(2).contains(point)) {
+        backToMenu();
+      }
       return;
     }
-    if (userPaused) return;
+    if (pauseRect.contains(point)) {
+      userPaused = true;
+      return;
+    }
+    if (meteorRect.contains(point)) {
+      if (meteorWait <= 0) {
+        meteorWait = 30;
+        shakeTimer = 0.5;
+        playSfx('explosion', volume: 1);
+        for (final e in children.whereType<Enemy>().toList()) {
+          add(Fx(e.position, const Color(0xFFFF6D00), 70));
+          e.takeDamage(150);
+        }
+      }
+      return;
+    }
 
     final sel = selectedTowerObj;
     if (sel != null) {

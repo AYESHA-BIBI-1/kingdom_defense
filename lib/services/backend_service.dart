@@ -5,7 +5,7 @@ class BackendService {
 
   static User? get user => _db.auth.currentUser;
 
-  // Returns true when the new user is signed in straight away
+  // Returns true when signed in straight away, false when a code was emailed
   static Future<bool> signUp(
     String email,
     String password,
@@ -16,7 +16,20 @@ class BackendService {
       password: password,
       data: {'username': username},
     );
+    // Supabase returns a user with no identities if the email is already used
+    if (res.user?.identities?.isEmpty ?? false) {
+      throw const AuthException(
+          'This email is already registered. Please log in.');
+    }
     return res.session != null;
+  }
+
+  static Future<void> verifyCode(String email, String code) async {
+    await _db.auth.verifyOTP(email: email, token: code, type: OtpType.signup);
+  }
+
+  static Future<void> resendCode(String email) async {
+    await _db.auth.resend(type: OtpType.signup, email: email);
   }
 
   static Future<void> signIn(String email, String password) async {

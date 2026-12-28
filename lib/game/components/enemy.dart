@@ -10,7 +10,7 @@ import 'game_map.dart';
 
 class Enemy extends PositionComponent with HasGameReference<KingdomGame> {
   Enemy(this.gameMap, this.type) : super(anchor: Anchor.center) {
-    health = type.health;
+    health = -1;
   }
 
   final GameMap gameMap;
@@ -32,10 +32,11 @@ class Enemy extends PositionComponent with HasGameReference<KingdomGame> {
   Image? _sheet; // optional sprite strip with square frames
 
   bool get isDead => _dead;
-  double get maxHealth => type.health;
+  double get maxHealth => type.health * game.mode.health;
 
   @override
   Future<void> onLoad() async {
+    health = maxHealth;
     size = Vector2.all(gameMap.pathWidth * type.sizeFactor);
     position = gameMap.waypoints.first.clone();
     try {
@@ -129,7 +130,7 @@ class Enemy extends PositionComponent with HasGameReference<KingdomGame> {
 
     final point = gameMap.waypoints[_target];
     final toTarget = point - position;
-    final speedNow = type.speed * (1 - _slowAmount);
+    final speedNow = type.speed * game.mode.speed * (1 - _slowAmount);
     final step = speedNow * dt;
     _phase += dt * speedNow / (size.x * 0.35);
     if (toTarget.length > 0.001) _dir = toTarget.normalized();

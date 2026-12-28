@@ -13,62 +13,110 @@ class _LoginScreenState extends State<LoginScreen> {
   final _email = TextEditingController();
   final _password = TextEditingController();
   final _username = TextEditingController();
+  final _code = TextEditingController();
   bool _isSignUp = false;
+  bool _verifying = false; // true while waiting for the emailed code
   bool _busy = false;
-  String? _error;
+  String? _message;
 
   @override
   void dispose() {
     _email.dispose();
     _password.dispose();
     _username.dispose();
+    _code.dispose();
     super.dispose();
   }
 
-  Future<void> _submit() async {
-    final email = _email.text.trim();
-    final password = _password.text;
-    final username = _username.text.trim();
-
-    if (!email.contains('@')) {
-      setState(() => _error = 'Please enter a valid email.');
-      return;
-    }
-    if (password.length < 6) {
-      setState(() => _error = 'The password needs at least 6 characters.');
-      return;
-    }
-    if (_isSignUp && username.length < 3) {
-      setState(() => _error = 'The username needs at least 3 characters.');
-      return;
-    }
-
+  // Runs a server request with a spinner and readable errors
+  Future<void> _run(Future<void> Function() action) async {
     setState(() {
       _busy = true;
-      _error = null;
+      _message = null;
     });
-
     try {
-      if (_isSignUp) {
-        final signedIn = await BackendService.signUp(email, password, username);
-        if (!signedIn && mounted) {
-          setState(() => _error = 'Account created. Confirm your email, then log in.');
-        }
-      } else {
-        await BackendService.signIn(email, password);
-      }
-      // On success the AuthGate in main.dart switches to the game by itself.
+      await action();
     } on AuthException catch (e) {
       final text = e.message.contains('Database error')
           ? 'Could not create the account. That username may already be taken.'
           : e.message;
-      if (mounted) setState(() => _error = text);
+      if (mounted) setState(() => _message = text);
     } catch (_) {
-      if (mounted) setState(() => _error = 'Something went wrong. Check your internet connection.');
+      if (mounted) {
+        setState(() => _message =
+            'Something went wrong. Check your internet connection.');
+      }
     } finally {
       if (mounted) setState(() => _busy = false);
     }
   }
+
+  void _showCodeStep(String message) {
+    if (!mounted) return;
+    setState(() {
+      _verifying = true;
+      _code.clear();
+      _message = message;
+    });
+  }
+
+  Future<void> _submit() async {
+    if (_busy) return;
+    final email = _email.text.trim();
+    final password = _password.text;
+    final username = _username.text.trim();
+
+    if (_verifying) {
+      final code = _code.text.trim();
+      if (code.length < 6) {
+        setState(() => _message = 'Enter the code from your email.');
+        return;
+      }
+      // On success the AuthGate switches to the game by itself
+      await _run(() => BackendService.verifyCode(email, code));
+      return;
+    }
+
+    if (!email.contains('@')) {
+      setState(() => _message = 'Please enter a valid email.');
+      return;
+    }
+    if (password.length < 6) {
+      setState(() => _message = 'The password needs at least 6 characters.');
+      return;
+    }
+    if (_isSignUp && username.length < 3) {
+      setState(() => _message = 'The username needs at least 3 characters.');
+      return;
+    }
+
+    await _run(() async {
+      if (_isSignUp) {
+        final signedIn = await BackendService.signUp(email, password, username);
+        if (!signedIn) _showCodeStep('We sent a code to $email');
+      } else {
+        try {
+          await BackendService.signIn(email, password);
+        } on AuthException catch (e) {
+          if (!e.message.toLowerCase().contains('not confirmed')) rethrow;
+          // Signed up earlier but never entered the code
+          await BackendService.resendCode(email);
+          _showCodeStep('We sent a new code to $email');
+        }
+      }
+    });
+  }
+
+  Future<void> _resend() => _run(() async {
+        await BackendService.resendCode(_email.text.trim());
+        _showCodeStep('A new code is on its way. Check spam too.');
+      });
+
+  InputDecoration _field(String label, IconData icon) => InputDecoration(
+        labelText: label,
+        prefixIcon: Icon(icon),
+        border: const OutlineInputBorder(),
+      );
 
   @override
   Widget build(BuildContext context) {
@@ -106,43 +154,46 @@ class _LoginScreenState extends State<LoginScreen> {
                           ),
                         ),
                         const SizedBox(height: 4),
-                        Text(_isSignUp ? 'Create your account' : 'Log in to play'),
+                        Text(_verifying
+                            ? 'Verify your email'
+                            : (_isSignUp
+                                ? 'Create your account'
+                                : 'Log in to play')),
                         const SizedBox(height: 16),
-                        if (_isSignUp) ...[
+                        if (_verifying)
                           TextField(
-                            controller: _username,
-                            decoration: const InputDecoration(
-                              labelText: 'Username',
-                              prefixIcon: Icon(Icons.shield),
-                              border: OutlineInputBorder(),
+                            controller: _code,
+                            keyboardType: TextInputType.number,
+                            textAlign: TextAlign.center,
+                            onSubmitted: (_) => _submit(),
+                            decoration:
+                                _field('One-time code', Icons.verified_user),
+                          )
+                        else ...[
+                          if (_isSignUp) ...[
+                            TextField(
+                              controller: _username,
+                              decoration: _field('Username', Icons.shield),
                             ),
+                            const SizedBox(height: 12),
+                          ],
+                          TextField(
+                            controller: _email,
+                            keyboardType: TextInputType.emailAddress,
+                            decoration: _field('Email', Icons.email),
                           ),
                           const SizedBox(height: 12),
+                          TextField(
+                            controller: _password,
+                            obscureText: true,
+                            onSubmitted: (_) => _submit(),
+                            decoration: _field('Password', Icons.lock),
+                          ),
                         ],
-                        TextField(
-                          controller: _email,
-                          keyboardType: TextInputType.emailAddress,
-                          decoration: const InputDecoration(
-                            labelText: 'Email',
-                            prefixIcon: Icon(Icons.email),
-                            border: OutlineInputBorder(),
-                          ),
-                        ),
-                        const SizedBox(height: 12),
-                        TextField(
-                          controller: _password,
-                          obscureText: true,
-                          onSubmitted: (_) => _submit(),
-                          decoration: const InputDecoration(
-                            labelText: 'Password',
-                            prefixIcon: Icon(Icons.lock),
-                            border: OutlineInputBorder(),
-                          ),
-                        ),
-                        if (_error != null) ...[
+                        if (_message != null) ...[
                           const SizedBox(height: 12),
                           Text(
-                            _error!,
+                            _message!,
                             style: const TextStyle(color: Colors.red),
                             textAlign: TextAlign.center,
                           ),
@@ -158,24 +209,36 @@ class _LoginScreenState extends State<LoginScreen> {
                                   ? const SizedBox(
                                       width: 20,
                                       height: 20,
-                                      child: CircularProgressIndicator(strokeWidth: 2),
+                                      child: CircularProgressIndicator(
+                                          strokeWidth: 2),
                                     )
-                                  : Text(_isSignUp ? 'SIGN UP' : 'LOG IN'),
+                                  : Text(_verifying
+                                      ? 'VERIFY'
+                                      : (_isSignUp ? 'SIGN UP' : 'LOG IN')),
                             ),
                           ),
                         ),
+                        if (_verifying)
+                          TextButton(
+                            onPressed: _busy ? null : _resend,
+                            child: const Text('Resend code'),
+                          ),
                         TextButton(
                           onPressed: _busy
                               ? null
                               : () => setState(() {
-                                    _isSignUp = !_isSignUp;
-                                    _error = null;
+                                    if (_verifying) {
+                                      _verifying = false;
+                                    } else {
+                                      _isSignUp = !_isSignUp;
+                                    }
+                                    _message = null;
                                   }),
-                          child: Text(
-                            _isSignUp
-                                ? 'I already have an account'
-                                : 'New player? Create an account',
-                          ),
+                          child: Text(_verifying
+                              ? 'Back'
+                              : (_isSignUp
+                                  ? 'I already have an account'
+                                  : 'New player? Create an account')),
                         ),
                       ],
                     ),

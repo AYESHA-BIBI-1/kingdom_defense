@@ -7,6 +7,7 @@ import '../sprites.dart';
 import 'effects.dart';
 import 'enemy.dart';
 import 'explosion.dart';
+import 'fx.dart';
 
 class Projectile extends PositionComponent with HasGameReference<KingdomGame> {
   Projectile({
@@ -67,6 +68,13 @@ class Projectile extends PositionComponent with HasGameReference<KingdomGame> {
   }
 
   void _hit() {
+    game.add(Fx(
+        target.position,
+        Color(isFrost
+            ? 0xFF80D8FF
+            : (isFire || isCannonball ? 0xFFFF6D00 : 0xFFFFF59D)),
+        isCannonball ? splashRadius : (isFire ? 48 : (isFrost ? 40 : 18)),
+        smoke: isFire || isCannonball));
     if (isCannonball) {
       final impact = target.position.clone();
       for (final e in game.children.whereType<Enemy>().toList()) {
@@ -108,8 +116,13 @@ class Projectile extends PositionComponent with HasGameReference<KingdomGame> {
         final color = f < 0.25
             ? const Color(0xFFFFF59D)
             : (f < 0.6 ? const Color(0xDDFF9800) : const Color(0x88F4511E));
-        canvas.drawCircle(mid.translate(-length * f, wobble), 10 * (1 - f) + 2,
-            Paint()..color = color);
+        canvas.drawCircle(
+            mid.translate(-length * f, wobble),
+            13 * (1 - f) + 3,
+            Paint()
+              ..color = color
+              ..blendMode = BlendMode.plus
+              ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 4));
       }
     } else if (isFrost) {
       canvas.save();
