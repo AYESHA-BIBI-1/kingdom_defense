@@ -73,6 +73,20 @@ class _GameScreenState extends State<GameScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(body: GameWidget(game: _game));
+    return Scaffold(body: phoneView(GameWidget(game: _game)));
   }
 }
+// On short screens, draw the game larger and scale it down to fit
+Widget phoneView(Widget game) => LayoutBuilder(
+      builder: (context, box) {
+        const minHeight = 420.0;
+        if (box.maxHeight >= minHeight) return game;
+        return FittedBox(
+          child: SizedBox(
+            width: minHeight * box.maxWidth / box.maxHeight,
+            height: minHeight,
+            child: game,
+          ),
+        );
+      },
+    );

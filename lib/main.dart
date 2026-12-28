@@ -9,6 +9,7 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await Supabase.initialize(
     url: AppConfig.supabaseUrl,
+    authOptions: const FlutterAuthClientOptions(localStorage: EmptyLocalStorage()),
     anonKey: AppConfig.supabaseAnonKey,
   );
   await SystemChrome.setPreferredOrientations([
